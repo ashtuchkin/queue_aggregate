@@ -5,6 +5,9 @@
 
 use std::collections::BTreeMap;
 
+/// Example monoids
+pub mod monoids;
+
 /// A trait for types that form a monoid under some associative binary operation.
 ///
 /// A monoid consists of:
@@ -184,7 +187,10 @@ impl<M: Monoid> FifoMonoid<M> {
     /// Advances the write cursor, computing suffix products.
     fn advance(&mut self, for_pop: bool) {
         // Check if we need to advance based on constraints
-        if !for_pop && self.push_idx - self.first_ingestion_idx <= self.first_ingestion_idx - self.write_cursor {
+        if !for_pop
+            && self.push_idx - self.first_ingestion_idx
+                <= self.first_ingestion_idx - self.write_cursor
+        {
             // ingestion <= updated suffix list, we can stop
             return;
         }
@@ -193,7 +199,7 @@ impl<M: Monoid> FifoMonoid<M> {
             let work_left = if self.write_cursor >= self.first_staging_idx {
                 self.write_cursor - self.first_staging_idx
             } else {
-                0  // No work left in staging if write_cursor is already past it
+                0 // No work left in staging if write_cursor is already past it
             };
             if work_left <= self.first_staging_idx - self.pop_idx {
                 // work left in staging <= old excretion, we can stop
@@ -335,11 +341,11 @@ mod tests {
         let expected_sum = (n * (n - 1)) / 2;
         assert_eq!(queue.query(), Sum(expected_sum));
 
-        for i in 0..n/2 {
+        for i in 0..n / 2 {
             assert_eq!(queue.pop(), Some(Sum(i)));
         }
 
-        let remaining_sum = (n * (n - 1)) / 2 - ((n/2) * (n/2 - 1)) / 2;
+        let remaining_sum = (n * (n - 1)) / 2 - ((n / 2) * (n / 2 - 1)) / 2;
         assert_eq!(queue.query(), Sum(remaining_sum));
     }
 
