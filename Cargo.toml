@@ -1,0 +1,24 @@
+[package]
+name = "fifo_monoid"
+version = "0.1.0"
+edition = "2021"
+authors = ["Your Name <you@example.com>"]
+description = "A FIFO queue augmented with monoid operations for efficient windowed aggregates"
+repository = "https://github.com/yourusername/fifo_monoid"
+license = "MIT OR Apache-2.0"
+keywords = ["fifo", "queue", "monoid", "aggregate", "window"]
+categories = ["data-structures", "algorithms"]
+
+[dependencies]
+
+[dev-dependencies]
+criterion = "0.5"
+quickcheck = "1.0"
+proptest = "1.4"
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[profile.bench]
+inherits = "release"
