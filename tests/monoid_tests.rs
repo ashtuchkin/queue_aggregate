@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use fifo_monoid::{monoids::*, FifoMonoid};
 
 #[test]
@@ -18,16 +20,16 @@ fn test_mean_monoid() {
 
 #[test]
 fn test_topk_monoid() {
-    let mut fifo = FifoMonoid::<TopK<i32>>::new();
+    let mut fifo = FifoMonoid::<TopK<i32, 3>>::new();
 
-    fifo.push(TopK::single(5, 3));
-    fifo.push(TopK::single(2, 3));
-    fifo.push(TopK::single(8, 3));
-    fifo.push(TopK::single(1, 3));
-    fifo.push(TopK::single(9, 3));
+    fifo.push(TopK::single(5));
+    fifo.push(TopK::single(2));
+    fifo.push(TopK::single(8));
+    fifo.push(TopK::single(1));
+    fifo.push(TopK::single(9));
 
     let result = fifo.query();
-    assert_eq!(result.get_top(), vec![9, 8, 5]);
+    assert_eq!(result.values(), &BTreeSet::from([9, 8, 5]));
 }
 
 #[test]

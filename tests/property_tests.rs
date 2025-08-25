@@ -10,7 +10,7 @@ impl Monoid for Sum {
         Sum(0)
     }
 
-    fn combine(&self, other: &Self) -> Self {
+    fn combine(self, other: &Self) -> Self {
         Sum(self.0.saturating_add(other.0))
     }
 }
@@ -23,7 +23,7 @@ impl Monoid for Max {
         Max(i64::MIN)
     }
 
-    fn combine(&self, other: &Self) -> Self {
+    fn combine(self, other: &Self) -> Self {
         Max(self.0.max(other.0))
     }
 }
@@ -96,11 +96,11 @@ fn prop_matches_naive_impl(operations: Vec<Operation>) -> TestResult {
                     return TestResult::failed();
                 }
             }
-            Operation::Query => {
-                if fifo.query() != naive.query() {
-                    return TestResult::failed();
-                }
-            }
+            Operation::Query => {}
+        }
+
+        if fifo.query() != naive.query() {
+            return TestResult::failed();
         }
 
         // Also check length invariant
@@ -167,8 +167,9 @@ impl Monoid for StringConcat {
         StringConcat(String::new())
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        StringConcat(format!("{}{}", self.0, other.0))
+    fn combine(mut self, other: &Self) -> Self {
+        self.0.push_str(&other.0);
+        self
     }
 }
 

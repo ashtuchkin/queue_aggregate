@@ -3,7 +3,9 @@
 //! This library provides constant-time push, pop, and query operations while
 //! maintaining an aggregate value over all elements in the queue.
 
-use std::collections::BTreeMap;
+use std::cmp::{max, min};
+use std::collections::VecDeque;
+use std::fmt::Debug;
 
 /// Example monoids
 pub mod monoids;
@@ -20,13 +22,13 @@ pub mod monoids;
 pub trait Monoid: Clone {
     /// Returns the identity element for this monoid.
     ///
-    /// The identity element `e` satisfies: `a.combine(e) == a` for all `a`.
+    /// The identity element `e` satisfies: `a.combine(e) == e.combine(a) == a`.
     fn identity() -> Self;
 
     /// Combines two elements using the monoid's binary operation.
     ///
     /// This operation must be associative: `a.combine(b.combine(c)) == (a.combine(b)).combine(c)`
-    fn combine(&self, other: &Self) -> Self;
+    fn combine(self, other: &Self) -> Self;
 }
 
 /// A FIFO queue augmented with monoid operations.
@@ -43,42 +45,36 @@ pub trait Monoid: Clone {
 #[derive(Clone, Debug)]
 pub struct FifoMonoid<M: Monoid> {
     /// Store containing either raw values or suffix products
-    store: BTreeMap<usize, M>,
+    store: VecDeque<M>,
     /// Store containing original input values (for returning on pop)
-    input_values: BTreeMap<usize, M>,
+    input_values: VecDeque<M>,
 
-    /// Index where pop occurs
-    pop_idx: usize,
-    /// Index where push occurs
-    push_idx: usize,
-
-    /// Write cursor for suffix product computation (moves backwards)
+    /// Write cursor for suffix product computation. Points at the item that
+    /// was already processed.
     write_cursor: usize,
 
-    /// Start of staging list
+    /// Start of staging list, ends right before ingestion list
     first_staging_idx: usize,
-    /// Product of all elements in staging list
-    staging_product: M,
+    /// Product of all elements in staging list. None if identity.
+    staging_product: Option<M>,
 
-    /// Start of ingestion list
+    /// Start of ingestion list, goes all the way until the end of the store.
     first_ingestion_idx: usize,
-    /// Running product of all elements in ingestion list
-    ingestion_product: M,
+    /// Running product of all elements in ingestion list. None if identity.
+    ingestion_product: Option<M>,
 }
 
 impl<M: Monoid> FifoMonoid<M> {
     /// Creates a new empty FIFO monoid queue.
     pub fn new() -> Self {
         Self {
-            store: BTreeMap::new(),
-            input_values: BTreeMap::new(),
-            pop_idx: 0,
-            push_idx: 0,
+            store: VecDeque::new(),
+            input_values: VecDeque::new(),
             write_cursor: 0,
             first_staging_idx: 0,
-            staging_product: M::identity(),
+            staging_product: None,
             first_ingestion_idx: 0,
-            ingestion_product: M::identity(),
+            ingestion_product: None,
         }
     }
 
@@ -87,10 +83,17 @@ impl<M: Monoid> FifoMonoid<M> {
     /// # Time Complexity
     /// O(1) worst-case with at most 2 monoid multiplications.
     pub fn push(&mut self, value: M) {
-        self.store.insert(self.push_idx, value.clone());
-        self.input_values.insert(self.push_idx, value.clone());
-        self.push_idx += 1;
-        self.ingestion_product = self.ingestion_product.combine(&value);
+        self.ingestion_product = Some(
+            if let Some(ingestion_product) = self.ingestion_product.take() {
+                ingestion_product.combine(&value)
+            } else {
+                value.clone()
+            },
+        );
+
+        self.store.push_back(value.clone());
+        self.input_values.push_back(value);
+
         self.maintain(false);
     }
 
@@ -101,13 +104,16 @@ impl<M: Monoid> FifoMonoid<M> {
     /// # Time Complexity
     /// O(1) worst-case with at most 1 monoid multiplication.
     pub fn pop(&mut self) -> Option<M> {
-        if self.pop_idx == self.push_idx {
-            return None;
-        }
+        let value = self.input_values.pop_front()?;
+        self.store.pop_front();
 
-        let value = self.input_values.remove(&self.pop_idx)?;
-        self.store.remove(&self.pop_idx);
-        self.pop_idx += 1;
+        // When cursor is 0, it means everything is maintained.
+        self.write_cursor = self.write_cursor.saturating_sub(1);
+
+        // These will panic if invariants don't hold, we want to know about it.
+        self.first_staging_idx -= 1;
+        self.first_ingestion_idx -= 1;
+
         self.maintain(true);
         Some(value)
     }
@@ -119,67 +125,62 @@ impl<M: Monoid> FifoMonoid<M> {
     /// # Time Complexity
     /// O(1) worst-case with at most 2 monoid multiplications.
     pub fn query(&self) -> M {
-        if self.pop_idx == self.push_idx {
+        if self.store.is_empty() {
             return M::identity();
         }
 
-        let mut ret = self.store[&self.pop_idx].clone();
+        let mut ret = self.store[0].clone();
 
-        if self.pop_idx < self.write_cursor {
-            ret = ret.combine(&self.staging_product);
+        if let Some(staging_product) = &self.staging_product {
+            ret = ret.combine(staging_product);
         }
-
-        ret = ret.combine(&self.ingestion_product);
+        if let Some(ingestion_product) = &self.ingestion_product {
+            ret = ret.combine(ingestion_product);
+        }
         ret
     }
 
     /// Returns the number of elements in the queue.
     pub fn len(&self) -> usize {
-        self.push_idx - self.pop_idx
+        self.store.len()
     }
 
     /// Returns `true` if the queue is empty.
     pub fn is_empty(&self) -> bool {
-        self.pop_idx == self.push_idx
+        self.store.is_empty()
     }
 
     /// Returns a reference to the front element without removing it.
     ///
     /// Returns `None` if the queue is empty.
     pub fn peek_front(&self) -> Option<&M> {
-        self.input_values.get(&self.pop_idx)
+        self.input_values.front()
     }
 
     /// Returns a reference to the back element.
     ///
     /// Returns `None` if the queue is empty.
     pub fn peek_back(&self) -> Option<&M> {
-        if self.push_idx > self.pop_idx {
-            self.input_values.get(&(self.push_idx - 1))
-        } else {
-            None
-        }
+        self.input_values.back()
     }
 
     /// Clears the queue, removing all elements.
     pub fn clear(&mut self) {
         self.store.clear();
         self.input_values.clear();
-        self.pop_idx = 0;
-        self.push_idx = 0;
         self.write_cursor = 0;
         self.first_staging_idx = 0;
-        self.staging_product = M::identity();
+        self.staging_product = None;
         self.first_ingestion_idx = 0;
-        self.ingestion_product = M::identity();
+        self.ingestion_product = None;
     }
 
     /// Performs incremental maintenance to balance the three sections.
     fn maintain(&mut self, for_pop: bool) {
-        if self.write_cursor > self.pop_idx {
+        if self.write_cursor > 0 {
             self.advance(for_pop);
         }
-        if self.write_cursor <= self.pop_idx {
+        if self.write_cursor == 0 {
             self.promote();
         }
     }
@@ -187,54 +188,189 @@ impl<M: Monoid> FifoMonoid<M> {
     /// Advances the write cursor, computing suffix products.
     fn advance(&mut self, for_pop: bool) {
         // Check if we need to advance based on constraints
-        if !for_pop
-            && self.push_idx - self.first_ingestion_idx
-                <= self.first_ingestion_idx - self.write_cursor
-        {
-            // ingestion <= updated suffix list, we can stop
-            return;
-        }
-        if for_pop {
-            // Calculate work left in staging carefully to avoid underflow
-            let work_left = if self.write_cursor >= self.first_staging_idx {
-                self.write_cursor - self.first_staging_idx
-            } else {
-                0 // No work left in staging if write_cursor is already past it
-            };
-            if work_left <= self.first_staging_idx - self.pop_idx {
+        if !for_pop {
+            let ingestion_len = self.store.len() - self.first_ingestion_idx;
+            let updated_suffix_len = self.first_ingestion_idx - self.write_cursor;
+            if ingestion_len <= updated_suffix_len {
+                // ingestion <= updated suffix list, we can stop
+                println!("Skip advance write cursor");
+                return;
+            }
+        } else {
+            let work_left_in_staging = self
+                .write_cursor
+                .checked_sub(self.first_staging_idx)
+                .unwrap_or(0);
+            let old_excretion_len = self.first_staging_idx;
+            if work_left_in_staging <= old_excretion_len {
                 // work left in staging <= old excretion, we can stop
+                println!("Skip advance write cursor");
                 return;
             }
         }
 
         self.write_cursor -= 1;
-        let curr = self.store[&self.write_cursor].clone();
+        let idx = self.write_cursor;
+        println!("Apply write cursor at {idx}");
 
-        let update = if self.write_cursor < self.first_staging_idx {
+        // Manipulate store to avoid clones and consume previous value.
+        let owned_val = self.store.swap_remove_front(idx).unwrap();
+
+        let update_val = if self.write_cursor < self.first_staging_idx {
             // Outside the staging list, update with staging product
-            curr.combine(&self.staging_product)
+            &self.staging_product.as_ref().unwrap()
         } else {
             // In the staging list, compute regular suffix product
-            curr.combine(&self.store[&(self.write_cursor + 1)])
+            &self.store[idx]
         };
 
-        self.store.insert(self.write_cursor, update);
+        let new_val = owned_val.combine(update_val);
+
+        // Put value back into the store at idx
+        self.store.push_front(new_val);
+        if idx != 0 {
+            self.store.swap(0, idx);
+        }
     }
 
     /// Promotes ingestion list to staging list.
     fn promote(&mut self) {
-        self.staging_product = self.ingestion_product.clone();
-        self.ingestion_product = M::identity();
-        self.first_staging_idx = self.first_ingestion_idx;
+        assert_eq!(self.write_cursor, 0);
 
-        if self.pop_idx == self.push_idx {
-            // Empty FIFO
-            self.write_cursor = self.push_idx;
-            self.ingestion_product = M::identity();
-        } else {
-            self.write_cursor = self.push_idx - 1;
-            self.first_ingestion_idx = self.push_idx;
+        if self.first_staging_idx == self.store.len() {
+            // Both staging & ingestion lists are empty - nothing to do.
+            println!("No need for promotion");
+            return;
         }
+
+        if self.store.len() - self.first_ingestion_idx < self.first_ingestion_idx {
+            // ingestion < excretion, we can wait before promoting
+            // Keep staging area empty
+            self.staging_product = None;
+            self.first_staging_idx = self.first_ingestion_idx;
+            println!("Skipping promotion");
+            return;
+        }
+
+        // Promote ingestion list to staging list.
+        self.staging_product = std::mem::replace(&mut self.ingestion_product, None);
+        self.first_staging_idx = std::mem::replace(&mut self.first_ingestion_idx, self.store.len());
+
+        if self.first_staging_idx == self.store.len() {
+            // Staging is empty; write_cursor is already 0, nothing to do.
+            println!("Promo: staging is empty");
+            return;
+        }
+        // Set write cursor to the last item of the staging list.
+        self.write_cursor = self.first_ingestion_idx - 1;
+
+        if self.write_cursor == 0 {
+            println!("Promo: extra");
+            // Promote staging to excretion list immediately if it only has a single item.
+            self.first_staging_idx = self.first_ingestion_idx;
+            self.staging_product = None;
+        } else {
+            println!("Promo: regular");
+        }
+    }
+}
+
+impl<M: Monoid + Debug + PartialEq> FifoMonoid<M> {
+    /// Check all internal state invariants
+    pub fn check(&self) {
+        // pop_idx                   first_ingestion    push_idx
+        //   [ old excretion ] [ staging ] [ ingestion ]
+        assert!(self.first_staging_idx <= self.first_ingestion_idx);
+        assert!(self.first_ingestion_idx <= self.store.len());
+
+        // Excretion list must be non-empty if there's at least one element.
+        if !self.store.is_empty() {
+            assert!(self.first_staging_idx > 0);
+
+            // The write cursor is strictly inside the excretion list.
+            assert!(self.write_cursor < max(self.first_ingestion_idx, 1));
+        }
+
+        // The ingestion list should have the raw values
+        for i in self.first_ingestion_idx..self.store.len() {
+            assert_eq!(self.store[i], self.input_values[i]);
+        }
+        // Same for unprocessed staging values
+        for i in self.first_staging_idx..self.write_cursor {
+            assert_eq!(self.store[i], self.input_values[i]);
+        }
+
+        // Make sure our suffix products have the expected values.
+
+        // Computes the partial product for values [begin, end).
+        let reference = |begin: usize, end: usize| {
+            assert!(begin <= end);
+            if begin == end {
+                return None;
+            }
+            let val = self
+                .input_values
+                .range(begin..end)
+                .fold(M::identity(), |old, item| old.combine(item));
+            Some(val)
+        };
+
+        assert_eq!(
+            reference(self.first_ingestion_idx, self.store.len()),
+            self.ingestion_product,
+            "ingestion product must match the product of the ingestion list"
+        );
+        assert_eq!(
+            reference(self.first_staging_idx, self.first_ingestion_idx),
+            self.staging_product,
+            "staging product must match the product of the staging list"
+        );
+
+        for idx in self.write_cursor..self.first_ingestion_idx {
+            assert_eq!(
+                reference(idx, self.first_ingestion_idx).unwrap(),
+                self.store[idx],
+                "at or greater than write cursor: must have updated product idx={idx}"
+            );
+        }
+        for idx in 0..min(self.write_cursor, self.first_staging_idx) {
+            assert_eq!(
+                reference(idx, self.first_staging_idx).unwrap(),
+                self.store[idx],
+                "old excretion, left of write cursor: must have old product idx={idx}"
+            );
+        }
+
+        // Make sure the suffix product doesn't fall behind.
+        assert!(
+            self.store.len() - self.first_ingestion_idx <= self.first_ingestion_idx,
+            "ingestion list <= excretion list"
+        );
+        assert!(
+            self.first_staging_idx
+                >= self
+                    .write_cursor
+                    .checked_sub(self.first_staging_idx)
+                    .unwrap_or(0),
+            "old ingestion list >= unupdated staging list"
+        );
+    }
+
+    pub fn print_structure(&self) {
+        println!("Store: {:?}", self.store);
+        println!("Inputs: {:?}", self.input_values);
+        println!(
+            "staging: {}..{}; product={:?}",
+            self.first_staging_idx, self.first_ingestion_idx, self.staging_product
+        );
+        println!(
+            "ingest: {}..{}; product={:?}",
+            self.first_ingestion_idx,
+            self.store.len(),
+            self.ingestion_product
+        );
+        println!("write_cursor: {}", self.write_cursor);
+        println!("-----------------------------------------");
     }
 }
 
@@ -256,7 +392,7 @@ mod tests {
             Sum(0)
         }
 
-        fn combine(&self, other: &Self) -> Self {
+        fn combine(self, other: &Self) -> Self {
             Sum(self.0 + other.0)
         }
     }
@@ -269,7 +405,7 @@ mod tests {
             Max(i32::MIN)
         }
 
-        fn combine(&self, other: &Self) -> Self {
+        fn combine(self, other: &Self) -> Self {
             Max(self.0.max(other.0))
         }
     }
@@ -336,13 +472,19 @@ mod tests {
 
         for i in 0..n {
             queue.push(Sum(i));
+            queue.print_structure();
+            queue.check();
         }
 
         let expected_sum = (n * (n - 1)) / 2;
         assert_eq!(queue.query(), Sum(expected_sum));
+        queue.print_structure();
+        queue.check();
 
         for i in 0..n / 2 {
             assert_eq!(queue.pop(), Some(Sum(i)));
+            queue.print_structure();
+            queue.check();
         }
 
         let remaining_sum = (n * (n - 1)) / 2 - ((n / 2) * (n / 2 - 1)) / 2;

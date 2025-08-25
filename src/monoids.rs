@@ -10,11 +10,11 @@ pub struct Sum(pub i64);
 
 impl Monoid for Sum {
     fn identity() -> Self {
-        Sum(0)
+        Self(0)
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        Sum(self.0 + other.0)
+    fn combine(self, other: &Self) -> Self {
+        Self(self.0 + other.0)
     }
 }
 
@@ -58,66 +58,48 @@ impl Monoid for Mean {
         Mean { sum: 0.0, count: 0 }
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        Mean {
-            sum: self.sum + other.sum,
-            count: self.count + other.count,
-        }
+    fn combine(mut self, other: &Self) -> Self {
+        self.sum += other.sum;
+        self.count += other.count;
+        self
     }
 }
 
 /// Top-K tracking monoid
 #[derive(Clone, Debug, PartialEq)]
-pub struct TopK<T: Clone + Ord> {
-    values: BTreeSet<T>,
-    k: usize,
-}
+pub struct TopK<T: Clone + Ord + std::fmt::Debug, const K: usize>(BTreeSet<T>);
 
-impl<T: Clone + Ord> TopK<T> {
-    pub fn new_with_k(k: usize) -> Self {
-        TopK {
-            values: BTreeSet::new(),
-            k,
-        }
+impl<T: Clone + Ord + std::fmt::Debug, const K: usize> TopK<T, K> {
+    pub fn new() -> Self {
+        TopK(BTreeSet::new())
     }
 
-    pub fn single(value: T, k: usize) -> Self {
-        let mut values = BTreeSet::new();
-        values.insert(value);
-        TopK { values, k }
+    pub fn single(value: T) -> Self {
+        TopK(BTreeSet::from([value]))
     }
 
-    pub fn get_top(&self) -> Vec<T> {
-        self.values.iter().rev().take(self.k).cloned().collect()
+    pub fn values(&self) -> &BTreeSet<T> {
+        &self.0
     }
 }
 
-impl<T: Clone + Ord> Monoid for TopK<T> {
+impl<T: Clone + Ord + std::fmt::Debug, const K: usize> Monoid for TopK<T, K> {
     fn identity() -> Self {
-        TopK {
-            values: BTreeSet::new(),
-            k: 3, // Default k=3
-        }
+        TopK::new()
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        let mut combined = BTreeSet::new();
-
-        // Merge and keep only top k
-        for val in &self.values {
-            combined.insert(val.clone());
-        }
-        for val in &other.values {
-            combined.insert(val.clone());
+    fn combine(mut self, other: &Self) -> Self {
+        // Merge
+        for val in &other.0 {
+            self.0.insert(val.clone());
         }
 
-        // Keep only the largest k elements
-        let k = self.k.max(other.k);
-        let mut sorted: Vec<T> = combined.into_iter().collect();
-        sorted.sort_by(|a, b| b.cmp(a)); // Sort descending
-        let values: BTreeSet<T> = sorted.into_iter().take(k).collect();
+        // Keep only the largest K elements
+        while self.0.len() > K {
+            self.0.pop_first();
+        }
 
-        TopK { values, k }
+        self
     }
 }
 
@@ -153,14 +135,11 @@ impl Monoid for FrequencyMap {
         }
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        let mut combined = self.counts.clone();
-
+    fn combine(mut self, other: &Self) -> Self {
         for (key, count) in &other.counts {
-            *combined.entry(key.clone()).or_insert(0) += count;
+            *self.counts.entry(key.clone()).or_insert(0) += count;
         }
-
-        FrequencyMap { counts: combined }
+        self
     }
 }
 
@@ -180,30 +159,23 @@ impl<T: Clone + Ord> Best<T> {
     }
 }
 
-impl<T: Clone + Ord> Monoid for Best<T> {
+impl<T: Clone + Ord + std::fmt::Debug> Monoid for Best<T> {
     fn identity() -> Self {
         Best { value: None }
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        match (&self.value, &other.value) {
-            (None, None) => Best { value: None },
-            (Some(v), None) => Best {
-                value: Some(v.clone()),
-            },
-            (None, Some(v)) => Best {
-                value: Some(v.clone()),
-            },
-            (Some(v1), Some(v2)) => {
-                let better = if v1.cmp(v2) == Ordering::Greater {
-                    v1.clone()
-                } else {
-                    v2.clone()
-                };
-                Best {
-                    value: Some(better),
-                }
-            }
+    fn combine(mut self, other: &Self) -> Self {
+        let Some(v2) = &other.value else {
+            return self;
+        };
+
+        if self
+            .value
+            .as_ref()
+            .is_none_or(|v1| v1.cmp(v2) == Ordering::Less)
+        {
+            self.value = Some(v2.clone());
         }
+        self
     }
 }

@@ -1,5 +1,8 @@
 use fifo_monoid::{monoids::Sum, FifoMonoid, Monoid};
-use std::time::{Duration, Instant};
+use std::{
+    cmp::{max, min},
+    time::{Duration, Instant},
+};
 
 /// Simulates a sliding window of fixed size
 fn sliding_window_sum(data: &[i64], window_size: usize) -> Vec<i64> {
@@ -76,20 +79,12 @@ impl Monoid for StreamStats {
         }
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        if self.count == 0 {
-            return other.clone();
-        }
-        if other.count == 0 {
-            return self.clone();
-        }
-
-        StreamStats {
-            count: self.count + other.count,
-            sum: self.sum + other.sum,
-            max: self.max.max(other.max),
-            min: self.min.min(other.min),
-        }
+    fn combine(mut self, other: &Self) -> Self {
+        self.count += other.count;
+        self.sum += other.sum;
+        self.max = max(self.max, other.max);
+        self.min = min(self.min, other.min);
+        self
     }
 }
 
@@ -106,7 +101,7 @@ fn process_stream(events: Vec<i64>, batch_size: usize) -> Vec<StreamStats> {
             batch_stats.push(stats);
 
             // Clear old events (keep last batch_size/2 for overlap)
-            for _ in 0..batch_size/2 {
+            for _ in 0..batch_size / 2 {
                 fifo.pop();
             }
         }
@@ -137,13 +132,13 @@ fn test_stream_processing() {
 }
 
 // Time series analysis
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct TimeSeriesPoint {
     timestamp: u64,
     value: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct TimeSeriesWindow {
     points: Vec<TimeSeriesPoint>,
     sum: f64,
@@ -193,15 +188,11 @@ impl Monoid for TimeSeriesWindow {
         }
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        let mut combined_points = self.points.clone();
-        combined_points.extend(other.points.clone());
-
-        TimeSeriesWindow {
-            points: combined_points,
-            sum: self.sum + other.sum,
-            count: self.count + other.count,
-        }
+    fn combine(mut self, other: &Self) -> Self {
+        self.points.extend_from_slice(&other.points.clone());
+        self.sum += other.sum;
+        self.count += other.count;
+        self
     }
 }
 
@@ -282,26 +273,11 @@ impl Monoid for RateLimitWindow {
         }
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        let start_time = match (self.start_time, other.start_time) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-
-        let end_time = match (self.end_time, other.end_time) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-
-        RateLimitWindow {
-            request_count: self.request_count + other.request_count,
-            start_time,
-            end_time,
-        }
+    fn combine(mut self, other: &Self) -> Self {
+        self.request_count += other.request_count;
+        self.start_time = self.start_time.min(other.start_time);
+        self.end_time = self.end_time.max(other.end_time);
+        self
     }
 }
 
@@ -331,7 +307,11 @@ fn test_rate_limiting() {
             // Allow a reasonable threshold
             if rate > 120.0 {
                 // Would trigger rate limiting
-                assert!(false, "Rate limit would be exceeded at request {} with rate {}", i, rate);
+                assert!(
+                    false,
+                    "Rate limit would be exceeded at request {} with rate {}",
+                    i, rate
+                );
             }
         }
     }
@@ -341,7 +321,7 @@ fn test_rate_limiting() {
 }
 
 // Distributed system health monitoring
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct HealthMetrics {
     healthy_nodes: usize,
     unhealthy_nodes: usize,
@@ -396,13 +376,12 @@ impl Monoid for HealthMetrics {
         }
     }
 
-    fn combine(&self, other: &Self) -> Self {
-        HealthMetrics {
-            healthy_nodes: self.healthy_nodes + other.healthy_nodes,
-            unhealthy_nodes: self.unhealthy_nodes + other.unhealthy_nodes,
-            total_latency_ms: self.total_latency_ms + other.total_latency_ms,
-            request_count: self.request_count + other.request_count,
-        }
+    fn combine(mut self, other: &Self) -> Self {
+        self.healthy_nodes += other.healthy_nodes;
+        self.unhealthy_nodes += other.unhealthy_nodes;
+        self.total_latency_ms += other.total_latency_ms;
+        self.request_count += other.request_count;
+        self
     }
 }
 
