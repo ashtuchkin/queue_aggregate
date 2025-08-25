@@ -1,4 +1,4 @@
-use fifo_monoid::{FifoMonoid, Monoid};
+use queue_aggregate::{FifoMonoid, Monoid};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Sum(i64);

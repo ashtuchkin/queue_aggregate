@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use fifo_monoid::{monoids::*, FifoMonoid};
+use queue_aggregate::{monoids::*, FifoMonoid};
 
 #[test]
 fn test_mean_monoid() {

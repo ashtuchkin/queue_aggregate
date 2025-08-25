@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, fmt::Display};
 
-use fifo_monoid::{FifoMonoid, Monoid};
+use queue_aggregate::{FifoMonoid, Monoid};
 use quickcheck::{Arbitrary, Gen, QuickCheck, TestResult};
 
 #[derive(Clone, Debug, PartialEq)]

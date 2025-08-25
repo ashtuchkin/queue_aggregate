@@ -1,4 +1,4 @@
-# fifo_monoid
+# queue_aggregate
 
 A Rust library implementing a FIFO queue augmented with monoid operations, allowing efficient computation of aggregate values over all elements in the queue.
 
@@ -6,7 +6,7 @@ Based on the algorithm described in ["Monoid-augmented FIFOs for worst-case cons
 
 ## Overview
 
-`fifo_monoid` provides a data structure that combines a FIFO queue with monoid operations, enabling:
+`queue_aggregate` provides a data structure that combines a FIFO queue with monoid operations, enabling:
 - **Constant-time operations**: Push, pop, and query operations all run in worst-case O(1) time
 - **Efficient aggregation**: Compute the monoid product over all elements without iterating through the queue
 - **Flexible monoid support**: Works with any associative binary operation (no inverse required)
@@ -41,7 +41,7 @@ This design ensures:
 ## Basic Usage
 
 ```rust
-use fifo_monoid::{FifoMonoid, Monoid};
+use queue_aggregate::{FifoMonoid, Monoid};
 
 // Example with Sum monoid
 #[derive(Clone, Debug, PartialEq)]
@@ -51,7 +51,7 @@ impl Monoid for Sum {
     fn identity() -> Self {
         Sum(0)
     }
-    
+
     fn combine(&self, other: &Self) -> Self {
         Sum(self.0 + other.0)
     }
@@ -59,18 +59,18 @@ impl Monoid for Sum {
 
 fn main() {
     let mut queue = FifoMonoid::<Sum>::new();
-    
+
     // Push elements
     queue.push(Sum(5));
     queue.push(Sum(3));
     queue.push(Sum(7));
-    
+
     // Query aggregate (sum of all elements)
     assert_eq!(queue.query(), Sum(15));
-    
+
     // Pop element
     assert_eq!(queue.pop(), Some(Sum(5)));
-    
+
     // Query again
     assert_eq!(queue.query(), Sum(10));
 }

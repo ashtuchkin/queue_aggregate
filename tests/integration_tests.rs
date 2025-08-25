@@ -1,4 +1,4 @@
-use fifo_monoid::{monoids::Sum, FifoMonoid, Monoid};
+use queue_aggregate::{monoids::Sum, FifoMonoid, Monoid};
 use std::{
     cmp::{max, min},
     time::{Duration, Instant},

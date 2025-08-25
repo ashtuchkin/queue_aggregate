@@ -1,4 +1,4 @@
-use fifo_monoid::{FifoMonoid, Monoid};
+use queue_aggregate::{FifoMonoid, Monoid};
 use quickcheck::{quickcheck, Arbitrary, Gen, TestResult};
 use std::collections::VecDeque;
 

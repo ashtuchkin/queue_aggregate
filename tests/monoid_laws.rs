@@ -1,4 +1,4 @@
-use fifo_monoid::Monoid;
+use queue_aggregate::Monoid;
 use quickcheck::{quickcheck, TestResult};
 
 // Test monoids
